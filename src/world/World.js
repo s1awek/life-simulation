@@ -123,9 +123,26 @@ export class World {
   }
 
   init() {
+    // Obstacles first so creature/food spawning can avoid them
+    this.spawnObstacles();
     this.spawnCreatures();
     this.spawnFood();
-    this.spawnObstacles();
+  }
+
+  /**
+   * Random position outside all obstacles (best effort)
+   */
+  randomFreePosition() {
+    for (let i = 0; i < 20; i++) {
+      const x = Math.random() * this.width;
+      const y = Math.random() * this.height;
+      let blocked = false;
+      for (const o of this.obstacles) {
+        if (o.contains(x, y)) { blocked = true; break; }
+      }
+      if (!blocked) return { x, y };
+    }
+    return { x: Math.random() * this.width, y: Math.random() * this.height };
   }
 
   spawnCreatures() {
@@ -133,8 +150,7 @@ export class World {
     const predatorCount = Math.floor(this.populationSize * this.predatorRatio);
 
     for (let i = 0; i < this.populationSize; i++) {
-      const x = Math.random() * this.width;
-      const y = Math.random() * this.height;
+      const { x, y } = this.randomFreePosition();
       const isPredator = i < predatorCount;
       this.creatures.push(new Creature(x, y, this, { isPredator }));
     }
@@ -184,8 +200,9 @@ export class World {
   }
 
   addRandomFood(type = 'plant') {
-    const x = Math.random() * this.width;
-    const y = Math.random() * this.height;
+    // Never spawn food inside a rock - instinct-driven herbivores would
+    // grind against the obstacle trying to reach it forever
+    const { x, y } = this.randomFreePosition();
     const energy = type === 'meat'
       ? 20 + Math.random() * 25
       : 5 + Math.random() * 15;
@@ -445,8 +462,7 @@ export class World {
     const hof = this.hallOfFame[species];
     const seed = hof.length ? hof[Math.floor(Math.random() * hof.length)] : null;
 
-    const x = Math.random() * this.width;
-    const y = Math.random() * this.height;
+    const { x, y } = this.randomFreePosition();
     const options = { isPredator };
     if (seed) {
       options.traits = mutateTraits(
@@ -494,7 +510,10 @@ export class World {
   }
 
   /**
-   * Evolve to next generation
+   * Generation rollover. Normally SOFT: living creatures stay where they
+   * are (no visual reset) and the genetic algorithm only breeds enough
+   * newcomers to top the population back up. A full board wipe + respawn
+   * happens only on total extinction.
    */
   nextGeneration() {
     // Calculate final fitness for surviving creatures
@@ -563,27 +582,38 @@ export class World {
 
     // Evolve population with trait inheritance
     const createCreature = (options = {}) => {
-      const x = Math.random() * this.width;
-      const y = Math.random() * this.height;
+      const { x, y } = this.randomFreePosition();
       return new Creature(x, y, this, options);
     };
 
-    this.creatures = this.ga.evolve(pool, createCreature, this.evolutionLog, this.populationSize);
-    this.genePool = [];
+    if (this.creatures.length === 0) {
+      // Total extinction - emergency full respawn from the gene pool
+      if (pool.length > 0) {
+        this.creatures = this.ga.evolve(pool, createCreature, this.evolutionLog, this.populationSize);
+      } else {
+        this.spawnCreatures();
+      }
+      this.spawnFood();
+    } else {
+      // Soft rollover: survivors keep their positions and energy; the GA
+      // breeds newcomers (elites + crossover children of this generation's
+      // pool) to fill the population back up to target
+      const deficit = this.populationSize - this.creatures.length;
+      if (deficit > 0) {
+        const newcomers = this.ga.evolve(pool, createCreature, this.evolutionLog, deficit);
+        for (const c of newcomers) this.creatures.push(c);
+      }
+      // Decay survivor fitness so selection favors recent performance
+      // instead of letting long-lived veterans dominate breeding forever
+      for (const c of this.creatures) {
+        c.fitness *= 0.5;
+      }
+    }
 
-    // Reset world state
+    this.genePool = [];
     this.generation++;
     this.tick = 0;
     this.collapseTimer = 0;
-    this.spawnFood();
-
-    // Randomize creature positions
-    for (const c of this.creatures) {
-      c.x = Math.random() * this.width;
-      c.y = Math.random() * this.height;
-      c.angle = Math.random() * Math.PI * 2;
-      c._deathLogged = false;
-    }
   }
 
   updateStats() {

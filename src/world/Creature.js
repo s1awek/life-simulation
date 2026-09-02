@@ -48,6 +48,13 @@ export class Creature {
     // Reproduction
     this.reproCooldown = 0;
 
+    // Obstacle avoidance: while > 0, instinct steering is suppressed so
+    // a collision bounce isn't immediately overridden by the pull toward
+    // a target sitting behind the rock
+    this.avoidTimer = 0;
+    this._lastCheckX = undefined;
+    this._lastCheckY = undefined;
+
     // Energy costs
     this.energyCostBase = effects.energyCostBase;
     this.energyCostMove = effects.energyCostMove;
@@ -187,7 +194,7 @@ export class Creature {
    */
   applyInstinct() {
     const instinct = this.traits.instinct;
-    if (instinct <= 0) return;
+    if (instinct <= 0 || this.avoidTimer > 0) return;
 
     let target = null;
     let flee = false;
@@ -369,17 +376,47 @@ export class Creature {
     this.x += Math.cos(this.angle) * this.speed;
     this.y += Math.sin(this.angle) * this.speed;
 
-    // Check obstacle collisions
+    // Check obstacle collisions - push out away from the rock's center.
+    // Rocks overlap into concave pockets; a plain position rollback plus
+    // instinct pulling back toward a target behind the rock used to trap
+    // creatures in those pockets indefinitely.
     for (const obstacle of this.world.obstacles) {
       if (obstacle.contains(this.x, this.y)) {
-        // Bounce back
-        this.x = prevX;
-        this.y = prevY;
-        // Turn around with some randomness
-        this.angle += Math.PI + (Math.random() - 0.5) * 0.5;
-        this.speed *= 0.5; // Reduce speed on collision
+        const cx = obstacle.x + obstacle.width / 2;
+        const cy = obstacle.y + obstacle.height / 2;
+        let ox = this.x - cx;
+        let oy = this.y - cy;
+        const od = Math.sqrt(ox * ox + oy * oy) || 1;
+        ox /= od;
+        oy /= od;
+
+        // Place just outside the rock edge and head outward
+        const clearDist = obstacle.radius + 3;
+        this.x = cx + ox * clearDist;
+        this.y = cy + oy * clearDist;
+        this.angle = Math.atan2(oy, ox) + (Math.random() - 0.5) * 0.8;
+        this.speed = Math.max(0.5, this.speed * 0.5);
+
+        // Give the bounce time to work before instinct takes over again
+        this.avoidTimer = 25;
         break;
       }
+    }
+
+    if (this.avoidTimer > 0) this.avoidTimer--;
+
+    // Stuck detector: if the creature barely moved over the last 120
+    // ticks (e.g. wedged between overlapping rocks), hop it free
+    if (this.age % 120 === 0) {
+      if (this._lastCheckX !== undefined) {
+        const sdx = this.x - this._lastCheckX;
+        const sdy = this.y - this._lastCheckY;
+        if (sdx * sdx + sdy * sdy < 100) {
+          this.unstick();
+        }
+      }
+      this._lastCheckX = this.x;
+      this._lastCheckY = this.y;
     }
 
     // Track distance
@@ -420,6 +457,31 @@ export class Creature {
 
     // Bonus fitness for surviving
     this.fitness += 0.01;
+  }
+
+  /**
+   * Hop to a nearby free spot when wedged between obstacles
+   */
+  unstick() {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const dist = 40 + Math.random() * 60;
+      const dir = Math.random() * Math.PI * 2;
+      const w = this.world.width;
+      const h = this.world.height;
+      const nx = ((this.x + Math.cos(dir) * dist) % w + w) % w;
+      const ny = ((this.y + Math.sin(dir) * dist) % h + h) % h;
+      let blocked = false;
+      for (const o of this.world.obstacles) {
+        if (o.contains(nx, ny)) { blocked = true; break; }
+      }
+      if (!blocked) {
+        this.x = nx;
+        this.y = ny;
+        this.angle = dir;
+        this.avoidTimer = 15;
+        return;
+      }
+    }
   }
 
   /**
