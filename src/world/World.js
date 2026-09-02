@@ -30,6 +30,13 @@ export class World {
     this.isPaused = false;
     this.speed = 1;
 
+    // Ecosystem collapse detection: when the population degenerates to a
+    // couple of lone survivors (or herbivores go extinct entirely), the
+    // generation used to drag on for thousands of ticks with a visually
+    // dead screen. After a short grace period we end the generation early.
+    this.collapseGraceTicks = options.collapseGraceTicks || 450;
+    this.collapseTimer = 0;
+
     // Statistics
     this.stats = {
       generation: 1,
@@ -222,8 +229,16 @@ export class World {
       }
 
       // Check for generation end (early exit from speed loop)
-      const alive = this.creatures.filter(c => c.isAlive()).length;
-      if (this.tick >= this.generationLength || alive === 0) {
+      const aliveCreatures = this.creatures.filter(c => c.isAlive());
+      const alive = aliveCreatures.length;
+      const herbivoresAlive = aliveCreatures.reduce((n, c) => n + (c.isPredator ? 0 : 1), 0);
+
+      // Ecosystem collapse: almost nobody left, or herbivores extinct
+      // (predator-only world has no food chain and just starves slowly)
+      const collapsed = alive > 0 && (alive <= 3 || herbivoresAlive === 0);
+      this.collapseTimer = collapsed ? this.collapseTimer + 1 : 0;
+
+      if (this.tick >= this.generationLength || alive === 0 || this.collapseTimer >= this.collapseGraceTicks) {
         this.nextGeneration();
         break; // Exit speed loop after generation change
       }
@@ -247,21 +262,24 @@ export class World {
     }
 
     // Respawn eaten food (with dynamic count for plants) - once per frame
-    const consumedPlants = this.foods.filter(f => f.consumed && f.type === 'plant').length;
-    const consumedMeat = this.foods.filter(f => f.consumed && f.type === 'meat').length;
-    const dynamicFoodCount = this.calculateFoodCount();
-
-    if (consumedPlants > dynamicFoodCount * 0.3 || consumedMeat > 0) {
+    // Plants trickle back continuously; the old 30%-deficit threshold
+    // created long famine windows that crashed the herbivore population.
+    const consumedMeat = this.foods.reduce((n, f) => n + (f.consumed && f.type === 'meat' ? 1 : 0), 0);
+    const hasConsumed = this.foods.some(f => f.consumed);
+    if (hasConsumed) {
       this.foods = this.foods.filter(f => !f.consumed);
-      // Respawn plants up to dynamic limit
-      const plantsToSpawn = Math.min(consumedPlants, dynamicFoodCount - this.foods.filter(f => f.type === 'plant').length);
-      for (let i = 0; i < plantsToSpawn; i++) {
-        this.addRandomFood('plant');
-      }
-      // Meat respawns more sparingly
-      for (let i = 0; i < Math.floor(consumedMeat * 0.3); i++) {
-        this.addRandomFood('meat');
-      }
+    }
+
+    const dynamicFoodCount = this.calculateFoodCount();
+    const plantCount = this.foods.reduce((n, f) => n + (f.type === 'plant' ? 1 : 0), 0);
+    const plantsToSpawn = Math.min(3, dynamicFoodCount - plantCount);
+    for (let i = 0; i < plantsToSpawn; i++) {
+      this.addRandomFood('plant');
+    }
+
+    // Meat respawns more sparingly
+    for (let i = 0; i < Math.floor(consumedMeat * 0.3); i++) {
+      this.addRandomFood('meat');
     }
 
     this.updateStats();
@@ -367,6 +385,7 @@ export class World {
     // Reset world state
     this.generation++;
     this.tick = 0;
+    this.collapseTimer = 0;
     this.spawnFood();
 
     // Randomize creature positions
@@ -408,6 +427,17 @@ export class World {
   resize(width, height) {
     this.width = width;
     this.height = height;
+
+    // Re-wrap entities that ended up outside the new bounds - otherwise
+    // food stranded beyond the edge becomes permanently unreachable
+    for (const c of this.creatures) {
+      c.x = ((c.x % width) + width) % width;
+      c.y = ((c.y % height) + height) % height;
+    }
+    for (const f of this.foods) {
+      f.x = ((f.x % width) + width) % width;
+      f.y = ((f.y % height) + height) % height;
+    }
   }
 
   /**

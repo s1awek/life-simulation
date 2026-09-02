@@ -258,7 +258,7 @@ export class UI {
               <div class="config-item">
                 <label>Generation Length</label>
                 <div class="slider-container">
-                  <input type="range" id="config-generation" min="500" max="30000" value="20000" step="500">
+                  <input type="range" id="config-generation" min="500" max="30000" value="6000" step="500">
                   <span class="slider-value" id="value-generation">20000</span>
                 </div>
               </div>

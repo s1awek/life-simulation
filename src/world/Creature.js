@@ -68,10 +68,10 @@ export class Creature {
 
   /**
    * Sense the environment - detect food, predators, and prey in 4 directions
+   * Single pass over foods/creatures: each entity is binned into one of the
+   * 4 sector cones (front/right/back/left, 90 deg each) around the heading.
    */
   sense() {
-    const directions = [0, Math.PI / 2, Math.PI, -Math.PI / 2]; // front, right, back, left
-
     // Reset sensors
     this.foodSensors.fill(0);
     this.predatorSensors.fill(0);
@@ -83,84 +83,80 @@ export class Creature {
     let nearestPredatorDist = Infinity;
     let nearestPreyDist = Infinity;
 
+    const sensorLen = this.sensorLength;
+    const sensorLenSq = sensorLen * sensorLen;
+    const TWO_PI = Math.PI * 2;
+    const HALF_PI = Math.PI / 2;
+    // Sector order matches sensor indices: 0=front, 1=right, 2=back, 3=left
+    const closestFood = [sensorLen, sensorLen, sensorLen, sensorLen];
+    const closestPredator = [sensorLen, sensorLen, sensorLen, sensorLen];
+    const closestPrey = [sensorLen, sensorLen, sensorLen, sensorLen];
+
+    const sectorOf = (dx, dy) => {
+      let rel = Math.atan2(dy, dx) - this.angle;
+      rel -= TWO_PI * Math.floor((rel + Math.PI) / TWO_PI); // normalize to [-PI, PI)
+      return ((Math.round(rel / HALF_PI) % 4) + 4) % 4;
+    };
+
+    // Sense food (predators sense meat BUT NOT predator meat, herbivores sense plants)
+    for (const food of this.world.foods) {
+      if (food.consumed) continue;
+
+      // Filter by food type AND prevent cannibalism
+      if (this.isPredator && (food.type !== 'meat' || food.isPredatorMeat)) continue;
+      if (!this.isPredator && food.type !== 'plant') continue;
+
+      const dx = food.x - this.x;
+      const dy = food.y - this.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq > sensorLenSq) continue;
+
+      const dist = Math.sqrt(distSq);
+      const sector = sectorOf(dx, dy);
+      if (dist < closestFood[sector]) closestFood[sector] = dist;
+    }
+
+    // Sense other creatures - SEPARATELY for predators and prey
+    for (const other of this.world.creatures) {
+      if (other === this || !other.isAlive()) continue;
+
+      const dx = other.x - this.x;
+      const dy = other.y - this.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq > sensorLenSq) continue;
+
+      const dist = Math.sqrt(distSq);
+
+      // Track nearest overall creature for attack targeting
+      if (dist < nearestCreatureDist) {
+        nearestCreatureDist = dist;
+        this.nearestCreature = other;
+      }
+
+      // Track nearest predator (for prey to avoid)
+      if (other.isPredator && dist < nearestPredatorDist) {
+        nearestPredatorDist = dist;
+        this.nearestPredator = other;
+      }
+
+      // Track nearest prey (for predators to hunt)
+      if (!other.isPredator && dist < nearestPreyDist) {
+        nearestPreyDist = dist;
+        this.nearestPrey = other;
+      }
+
+      const sector = sectorOf(dx, dy);
+      if (other.isPredator) {
+        if (dist < closestPredator[sector]) closestPredator[sector] = dist;
+      } else {
+        if (dist < closestPrey[sector]) closestPrey[sector] = dist;
+      }
+    }
+
     for (let i = 0; i < 4; i++) {
-      const sensorAngle = this.angle + directions[i];
-      let closestFoodDist = this.sensorLength;
-      let closestPredatorDist = this.sensorLength;
-      let closestPreyDist = this.sensorLength;
-
-      // Sense food (predators sense meat BUT NOT predator meat, herbivores sense plants)
-      for (const food of this.world.foods) {
-        if (food.consumed) continue;
-
-        // Filter by food type AND prevent cannibalism
-        if (this.isPredator && food.type !== 'meat') continue;
-        if (this.isPredator && food.isPredatorMeat) continue; // Can't eat predator meat
-        if (!this.isPredator && food.type !== 'plant') continue;
-
-        const dx = food.x - this.x;
-        const dy = food.y - this.y;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-
-        if (dist > this.sensorLength) continue;
-
-        const angleToFood = Math.atan2(dy, dx);
-        let angleDiff = angleToFood - sensorAngle;
-        while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
-        while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
-
-        if (Math.abs(angleDiff) < Math.PI / 4 && dist < closestFoodDist) {
-          closestFoodDist = dist;
-        }
-      }
-
-      // Sense other creatures - SEPARATELY for predators and prey
-      for (const other of this.world.creatures) {
-        if (other === this || !other.isAlive()) continue;
-
-        const dx = other.x - this.x;
-        const dy = other.y - this.y;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-
-        if (dist > this.sensorLength) continue;
-
-        // Track nearest overall creature for attack targeting
-        if (dist < nearestCreatureDist) {
-          nearestCreatureDist = dist;
-          this.nearestCreature = other;
-        }
-
-        // Track nearest predator (for prey to avoid)
-        if (other.isPredator && dist < nearestPredatorDist) {
-          nearestPredatorDist = dist;
-          this.nearestPredator = other;
-        }
-
-        // Track nearest prey (for predators to hunt)
-        if (!other.isPredator && dist < nearestPreyDist) {
-          nearestPreyDist = dist;
-          this.nearestPrey = other;
-        }
-
-        const angleToCreature = Math.atan2(dy, dx);
-        let angleDiff = angleToCreature - sensorAngle;
-        while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
-        while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
-
-        if (Math.abs(angleDiff) < Math.PI / 4) {
-          // Separate sensing for predators vs prey
-          if (other.isPredator && dist < closestPredatorDist) {
-            closestPredatorDist = dist;
-          }
-          if (!other.isPredator && dist < closestPreyDist) {
-            closestPreyDist = dist;
-          }
-        }
-      }
-
-      this.foodSensors[i] = 1 - closestFoodDist / this.sensorLength;
-      this.predatorSensors[i] = 1 - closestPredatorDist / this.sensorLength;
-      this.preySensors[i] = 1 - closestPreyDist / this.sensorLength;
+      this.foodSensors[i] = 1 - closestFood[i] / sensorLen;
+      this.predatorSensors[i] = 1 - closestPredator[i] / sensorLen;
+      this.preySensors[i] = 1 - closestPrey[i] / sensorLen;
     }
   }
 
@@ -194,6 +190,13 @@ export class Creature {
     // Output 1: turning (-1 to 1)
     const turnRate = outputs[1] * 0.15;
     this.angle += turnRate;
+
+    // Keep angle bounded - an unbounded angle degrades float precision
+    // and used to make angle-normalization loops in sense() spin for
+    // hundreds of iterations late in a generation (visible as a freeze)
+    if (this.angle > Math.PI || this.angle < -Math.PI) {
+      this.angle -= Math.PI * 2 * Math.round(this.angle / (Math.PI * 2));
+    }
 
     // Output 2: boost (0 to 1) - uses more energy
     if (outputs[2] > 0.5) {
@@ -246,11 +249,11 @@ export class Creature {
       const damage = this.attackPower;
       prey.energy -= damage;
 
+      // Attacking has an energy cost - keeps auto-attack from being free
+      this.energy -= 1.5;
+
       this.attackCooldown = this.attackCooldownMax;
       this.flashTime = 15;
-
-      // Log attack attempt (hit)
-      console.log(`🔴 Predator #${this.id} attacks prey #${prey.id} for ${damage.toFixed(1)} damage!`);
 
       // If prey dies, gain energy and fitness
       if (prey.energy <= 0) {
@@ -263,8 +266,6 @@ export class Creature {
         // Per-kill bonus: 20 for each successful kill
         this.fitness += 150 + prey.fitness * 0.5 + (this.kills * 20);
         this.kills++;
-
-        console.log(`☠️ Predator #${this.id} killed prey #${prey.id}! Total kills: ${this.kills}`);
 
         // Log the kill
         if (this.world.evolutionLog) {
@@ -322,13 +323,12 @@ export class Creature {
     const dy = this.y - prevY;
     this.distanceTraveled += Math.sqrt(dx * dx + dy * dy);
 
-    // Wrap around world edges
+    // Wrap around world edges (modulo handles positions far outside
+    // the bounds, e.g. after the world shrinks on window resize)
     const w = this.world.width;
     const h = this.world.height;
-    if (this.x < 0) this.x += w;
-    if (this.x > w) this.x -= w;
-    if (this.y < 0) this.y += h;
-    if (this.y > h) this.y -= h;
+    if (this.x < 0 || this.x > w) this.x = ((this.x % w) + w) % w;
+    if (this.y < 0 || this.y > h) this.y = ((this.y % h) + h) % h;
 
     // Energy cost for living and moving
     this.energy -= this.energyCostBase + Math.abs(this.speed) * this.energyCostMove;

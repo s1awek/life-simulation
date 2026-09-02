@@ -38,7 +38,7 @@ class Simulation {
       foodCount: 380,              // Increased from 60 (+33%)
       meatCount: 10,              // Increased from 5 (+100%)
       obstacleCount: 30,          // Number of obstacles on map (doubled for denser coverage)
-      generationLength: 20000,     // Increased from 800 (+1500%)
+      generationLength: 6000,      // ~100s per generation; collapse detection ends degenerate ones earlier
       predatorRatio: 0.25,        // Increased from 0.2 (+25%)
 
       // Stronger ecosystem balancing
@@ -110,7 +110,9 @@ class Simulation {
     this.canvas.height = height;
 
     if (this.world) {
-      this.world.resize(width, height);
+      // World is 2x the viewport (see init) - keep that ratio on resize,
+      // otherwise the world shrinks to half and strands entities outside
+      this.world.resize(width * 2, height * 2);
     }
 
     if (this.renderer) {

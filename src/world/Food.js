@@ -18,7 +18,7 @@ export class Food {
     if (type === 'meat') {
       // Hunted meat lasts longer (incentivizes hunting)
       // Starvation meat spoils faster
-      this.lifetime = fromHunt ? 800 : 300; // ticks before spoiling
+      this.lifetime = fromHunt ? 800 : 500; // ticks before spoiling
     } else {
       this.lifetime = Infinity; // Plants don't spoil
     }
