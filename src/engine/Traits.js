@@ -30,6 +30,12 @@ export const TRAIT_DEFINITIONS = {
     max: 1.5,
     default: 1.0,
     description: 'Sensor range multiplier'
+  },
+  instinct: {
+    min: 0.1,
+    max: 1.0,
+    default: 0.6,
+    description: 'Strength of innate steering: seek food/prey, flee predators'
   }
 };
 
@@ -45,7 +51,8 @@ export function generateTraits(isPredator = false) {
     aggression: isPredator
       ? randomInRange(0.6, 1.0)
       : randomInRange(0, 0.4),
-    vision: randomInRange(TRAIT_DEFINITIONS.vision.min, TRAIT_DEFINITIONS.vision.max)
+    vision: randomInRange(TRAIT_DEFINITIONS.vision.min, TRAIT_DEFINITIONS.vision.max),
+    instinct: randomInRange(0.4, 0.9)
   };
 
   return traits;

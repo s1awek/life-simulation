@@ -3,6 +3,7 @@ import { Food } from './Food.js';
 import { Obstacle } from './Obstacle.js';
 import { GeneticAlgorithm } from '../engine/GeneticAlgorithm.js';
 import { EvolutionLog } from '../engine/EvolutionLog.js';
+import { mutateTraits } from '../engine/Traits.js';
 
 /**
  * World - The simulation environment
@@ -36,6 +37,29 @@ export class World {
     // dead screen. After a short grace period we end the generation early.
     this.collapseGraceTicks = options.collapseGraceTicks || 450;
     this.collapseTimer = 0;
+
+    // Continuous, scarcity-driven reproduction: well-fed creatures breed
+    // mid-generation, and the odds scale up when their species is below
+    // its target share - the ecosystem self-corrects instead of dying out
+    this.reproduction = {
+      enabled: options.reproductionEnabled ?? true,
+      baseChance: options.reproductionChance ?? 0.0025, // per tick per eligible creature
+      maxPopulation: Math.round(this.populationSize * 1.4),
+      minAge: 250,
+      energyThreshold: 0.55,   // fraction of maxEnergy required to breed
+      energyCost: 0.25,        // fraction of parent's maxEnergy spent
+      cooldown: 450
+    };
+
+    // Dead creatures move here so live loops stay fast; the pool still
+    // feeds the genetic algorithm at generation end
+    this.genePool = [];
+
+    // Best-ever brains per species, used to respawn a species that is
+    // about to go extinct (rescue immigration)
+    this.hallOfFame = { predator: [], herbivore: [] };
+    this.rescueCooldown = 0;
+    this.rescueFloor = { predator: 5, herbivore: 10 };
 
     // Statistics
     this.stats = {
@@ -228,10 +252,17 @@ export class World {
         }
       }
 
+      // Log deaths, spawn carrion, move corpses to the gene pool
+      this.handleDeaths();
+
+      // Scarcity-driven breeding and near-extinction rescue
+      this.handleReproduction();
+      this.handleRescue();
+
       // Check for generation end (early exit from speed loop)
-      const aliveCreatures = this.creatures.filter(c => c.isAlive());
-      const alive = aliveCreatures.length;
-      const herbivoresAlive = aliveCreatures.reduce((n, c) => n + (c.isPredator ? 0 : 1), 0);
+      // After handleDeaths, this.creatures contains only living creatures
+      const alive = this.creatures.length;
+      const herbivoresAlive = this.creatures.reduce((n, c) => n + (c.isPredator ? 0 : 1), 0);
 
       // Ecosystem collapse: almost nobody left, or herbivores extinct
       // (predator-only world has no food chain and just starves slowly)
@@ -241,23 +272,6 @@ export class World {
       if (this.tick >= this.generationLength || alive === 0 || this.collapseTimer >= this.collapseGraceTicks) {
         this.nextGeneration();
         break; // Exit speed loop after generation change
-      }
-    }
-
-    // These operations only need to happen once per frame, not per speed iteration
-    // Log deaths from starvation AND spawn meat
-    for (const creature of this.creatures) {
-      if (!creature.isAlive() && creature.energy <= 0 && !creature._deathLogged) {
-        creature._deathLogged = true;
-        // Only log if not already logged (kill logs death separately)
-        const recentKillLog = this.evolutionLog.entries.find(
-          e => e.type === 'death' && e.creatureId === creature.id
-        );
-        if (!recentKillLog) {
-          this.evolutionLog.logDeath(creature, 'starvation');
-          // Spawn meat when creature starves (spoils faster)
-          this.spawnMeat(creature.x, creature.y, creature.isPredator, false);
-        }
       }
     }
 
@@ -286,11 +300,180 @@ export class World {
   }
 
   /**
+   * Log deaths, spawn carrion and move corpses out of the live array
+   * into the gene pool (still used by the GA at generation end)
+   */
+  handleDeaths() {
+    let anyDead = false;
+
+    for (const creature of this.creatures) {
+      if (creature.isAlive()) continue;
+      anyDead = true;
+
+      if (!creature._deathLogged) {
+        creature._deathLogged = true;
+        // Only log if not already logged (kill logs death separately)
+        const recentKillLog = this.evolutionLog.entries.find(
+          e => e.type === 'death' && e.creatureId === creature.id
+        );
+        if (!recentKillLog) {
+          this.evolutionLog.logDeath(creature, 'starvation');
+          // Spawn meat when creature starves (spoils faster)
+          this.spawnMeat(creature.x, creature.y, creature.isPredator, false);
+        }
+      }
+
+      this.addToHallOfFame(creature);
+      this.genePool.push(creature);
+    }
+
+    if (anyDead) {
+      this.creatures = this.creatures.filter(c => c.isAlive());
+      // Keep the pool bounded (drop oldest corpses first)
+      if (this.genePool.length > 400) {
+        this.genePool.splice(0, this.genePool.length - 400);
+      }
+    }
+  }
+
+  /**
+   * Remember the best brains per species for rescue respawns
+   */
+  addToHallOfFame(creature) {
+    const list = this.hallOfFame[creature.isPredator ? 'predator' : 'herbivore'];
+    if (list.length >= 8 && creature.fitness <= list[list.length - 1].fitness) return;
+
+    list.push({
+      fitness: creature.fitness,
+      traits: { ...creature.traits },
+      weights: creature.brain.getWeights().slice()
+    });
+    list.sort((a, b) => b.fitness - a.fitness);
+    if (list.length > 8) list.length = 8;
+  }
+
+  /**
+   * Continuous reproduction: well-fed, mature creatures can breed
+   * mid-generation. The chance scales with species scarcity, so a
+   * struggling species bounces back and a dominant one slows down.
+   */
+  handleReproduction() {
+    if (!this.reproduction.enabled) return;
+    const alive = this.creatures; // handleDeaths pruned the dead
+    if (alive.length === 0 || alive.length >= this.reproduction.maxPopulation) return;
+
+    let predators = 0;
+    for (const c of alive) if (c.isPredator) predators++;
+    const herbivores = alive.length - predators;
+
+    const targetPredators = Math.max(2, this.populationSize * this.predatorRatio);
+    const targetHerbivores = Math.max(4, this.populationSize - targetPredators);
+
+    // Extra boost when the whole board is emptying out
+    const totalBoost = alive.length < this.populationSize * 0.6 ? 2 : 1;
+
+    const newborns = [];
+    for (const c of alive) {
+      if (
+        c.reproCooldown > 0 ||
+        c.age < this.reproduction.minAge ||
+        c.energy < c.maxEnergy * this.reproduction.energyThreshold
+      ) continue;
+
+      const target = c.isPredator ? targetPredators : targetHerbivores;
+      const current = c.isPredator ? predators : herbivores;
+      // Below target -> up to 6x breeding odds; above target -> down to 0.25x
+      const scarcity = Math.min(6, Math.max(0.25, target / Math.max(1, current)));
+
+      if (Math.random() < this.reproduction.baseChance * scarcity * totalBoost) {
+        newborns.push(this.spawnOffspring(c));
+        if (alive.length + newborns.length >= this.reproduction.maxPopulation) break;
+      }
+    }
+
+    for (const baby of newborns) this.creatures.push(baby);
+  }
+
+  /**
+   * Create a mutated child next to its parent
+   */
+  spawnOffspring(parent) {
+    const traits = mutateTraits(
+      { ...parent.traits },
+      this.ga.traitMutationRate,
+      this.ga.traitMutationStrength
+    );
+
+    const x = ((parent.x + (Math.random() - 0.5) * 80) % this.width + this.width) % this.width;
+    const y = ((parent.y + (Math.random() - 0.5) * 80) % this.height + this.height) % this.height;
+
+    const child = new Creature(x, y, this, { isPredator: parent.isPredator, traits });
+    const weights = parent.brain.getWeights();
+    this.ga.mutate(weights);
+    child.brain.setWeights(weights);
+    child.energy = child.maxEnergy * 0.5;
+
+    parent.energy -= parent.maxEnergy * this.reproduction.energyCost;
+    parent.reproCooldown = this.reproduction.cooldown;
+    parent.fitness += 25; // reproduction is evolutionary success
+
+    this.evolutionLog.logBirth(child, parent, parent, this.generation);
+    return child;
+  }
+
+  /**
+   * Rescue immigration: when a species is about to go extinct, respawn
+   * an individual seeded from that species' hall of fame. Guarantees the
+   * board never fully empties out.
+   */
+  handleRescue() {
+    if (this.rescueCooldown > 0) {
+      this.rescueCooldown--;
+      return;
+    }
+
+    let predators = 0;
+    for (const c of this.creatures) if (c.isPredator) predators++;
+    const herbivores = this.creatures.length - predators;
+
+    let species = null;
+    if (herbivores < this.rescueFloor.herbivore) species = 'herbivore';
+    else if (predators < this.rescueFloor.predator) species = 'predator';
+    if (!species) return;
+
+    const isPredator = species === 'predator';
+    const hof = this.hallOfFame[species];
+    const seed = hof.length ? hof[Math.floor(Math.random() * hof.length)] : null;
+
+    const x = Math.random() * this.width;
+    const y = Math.random() * this.height;
+    const options = { isPredator };
+    if (seed) {
+      options.traits = mutateTraits(
+        { ...seed.traits },
+        this.ga.traitMutationRate * 1.5,
+        this.ga.traitMutationStrength * 1.5
+      );
+    }
+
+    const immigrant = new Creature(x, y, this, options);
+    if (seed) {
+      const weights = seed.weights.slice();
+      this.ga.mutateAdaptive(weights, 1.5);
+      immigrant.brain.setWeights(weights);
+    }
+    immigrant.energy = immigrant.maxEnergy * 0.8;
+    this.creatures.push(immigrant);
+
+    this.rescueCooldown = 90; // ~1.5s between rescues at 60fps
+  }
+
+  /**
    * Apply fitness penalties for overpopulated species
    * Encourages ecosystem balance by penalizing monocultures
    */
-  applyPopulationPenalties() {
-    const alive = this.creatures.filter(c => c.isAlive());
+  applyPopulationPenalties(population) {
+    const alive = this.creatures;
     if (alive.length === 0) return;
 
     const predators = alive.filter(c => c.isPredator).length;
@@ -299,7 +482,7 @@ export class World {
     const herbivoreRatio = herbivores / alive.length;
 
     // Apply penalties to overpopulated species
-    for (const creature of this.creatures) {
+    for (const creature of population) {
       if (!creature.isPredator && herbivoreRatio > this.balancing.overpopulationThreshold) {
         // Herbivores are overpopulated
         creature.fitness *= (1 - this.balancing.herbivorePenalty);
@@ -314,18 +497,23 @@ export class World {
    * Evolve to next generation
    */
   nextGeneration() {
-    // Calculate final fitness for all creatures
+    // Calculate final fitness for surviving creatures
     for (const c of this.creatures) {
       if (c.isAlive()) {
         c.fitness += c.energy;
+        this.addToHallOfFame(c);
       }
     }
 
+    // The GA selects from everyone who lived this generation:
+    // survivors plus the corpses collected in the gene pool
+    const pool = [...this.creatures, ...this.genePool];
+
     // Apply overpopulation penalties before selection
-    this.applyPopulationPenalties();
+    this.applyPopulationPenalties(pool);
 
     // Get stats and log generation
-    const gaStats = this.ga.getStats(this.creatures);
+    const gaStats = this.ga.getStats(pool);
 
     this.evolutionLog.logGeneration(this.generation, {
       avgFitness: gaStats.avg,
@@ -333,7 +521,7 @@ export class World {
       predatorCount: gaStats.predatorCount,
       preyCount: gaStats.preyCount,
       killCount: gaStats.totalKills,
-      totalDeaths: this.creatures.filter(c => !c.isAlive()).length
+      totalDeaths: this.genePool.length
     });
 
     // Record history
@@ -380,7 +568,8 @@ export class World {
       return new Creature(x, y, this, options);
     };
 
-    this.creatures = this.ga.evolve(this.creatures, createCreature, this.evolutionLog);
+    this.creatures = this.ga.evolve(pool, createCreature, this.evolutionLog, this.populationSize);
+    this.genePool = [];
 
     // Reset world state
     this.generation++;
@@ -398,13 +587,14 @@ export class World {
   }
 
   updateStats() {
-    const alive = this.creatures.filter(c => c.isAlive());
+    const alive = this.creatures; // dead creatures live in genePool
     const predators = alive.filter(c => c.isPredator);
     const herbivores = alive.filter(c => !c.isPredator);
-    const totalFitness = this.creatures.reduce((sum, c) => sum + c.fitness, 0);
+    const generationPool = [...alive, ...this.genePool];
+    const totalFitness = generationPool.reduce((sum, c) => sum + c.fitness, 0);
     const totalEnergy = alive.reduce((sum, c) => sum + c.energy, 0);
-    const totalFood = this.creatures.reduce((sum, c) => sum + c.foodEaten, 0);
-    const totalKills = this.creatures.reduce((sum, c) => sum + c.kills, 0);
+    const totalFood = generationPool.reduce((sum, c) => sum + c.foodEaten, 0);
+    const totalKills = generationPool.reduce((sum, c) => sum + c.kills, 0);
 
     this.stats = {
       ...this.stats,
@@ -413,8 +603,8 @@ export class World {
       alive: alive.length,
       predators: predators.length,
       herbivores: herbivores.length,
-      avgFitness: totalFitness / this.creatures.length,
-      maxFitness: Math.max(...this.creatures.map(c => c.fitness)),
+      avgFitness: generationPool.length > 0 ? totalFitness / generationPool.length : 0,
+      maxFitness: generationPool.length > 0 ? Math.max(...generationPool.map(c => c.fitness)) : 0,
       avgEnergy: alive.length > 0 ? totalEnergy / alive.length : 0,
       foodEaten: totalFood,
       kills: totalKills
@@ -520,6 +710,8 @@ export class World {
 
     // 5. Restore creatures
     this.creatures = data.creatures.map(cData => Creature.fromJSON(cData, this));
+    this.genePool = [];
+    this.collapseTimer = 0;
 
     // 6. Respawn food to match current settings (fresh food for new session)
     this.spawnFood();

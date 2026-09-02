@@ -26,8 +26,8 @@ export class GeneticAlgorithm {
    * @param {EvolutionLog} evolutionLog - Optional log for tracking
    * @returns {Array} - New generation
    */
-  evolve(population, createCreature, evolutionLog = null) {
-    const popSize = population.length;
+  evolve(population, createCreature, evolutionLog = null, targetSize = null) {
+    const popSize = targetSize || population.length;
     const newGen = [];
 
     // Separate by species

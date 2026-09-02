@@ -17,6 +17,10 @@ export class Creature {
     // Genetic traits
     this.isPredator = options.isPredator ?? Math.random() < 0.2;
     this.traits = options.traits ?? generateTraits(this.isPredator);
+    // Backward compat: traits from old saves lack the instinct gene
+    if (typeof this.traits.instinct !== 'number' || Number.isNaN(this.traits.instinct)) {
+      this.traits.instinct = 0.6;
+    }
 
     // Calculate stats from traits
     const effects = calculateTraitEffects(this.traits);
@@ -41,6 +45,9 @@ export class Creature {
     this.attackCooldown = 0;
     this.attackCooldownMax = effects.attackCooldown;
 
+    // Reproduction
+    this.reproCooldown = 0;
+
     // Energy costs
     this.energyCostBase = effects.energyCostBase;
     this.energyCostMove = effects.energyCostMove;
@@ -64,6 +71,9 @@ export class Creature {
     this.nearestCreature = null;
     this.nearestPredator = null;  // NEW: Track nearest predator
     this.nearestPrey = null;      // NEW: Track nearest prey
+    this.nearestFood = null;      // Nearest edible food (for instinct steering)
+    this.nearestFoodDist = Infinity;
+    this.nearestPredatorDist = Infinity;
   }
 
   /**
@@ -79,6 +89,8 @@ export class Creature {
     this.nearestCreature = null;
     this.nearestPredator = null;
     this.nearestPrey = null;
+    this.nearestFood = null;
+    this.nearestFoodDist = Infinity;
     let nearestCreatureDist = Infinity;
     let nearestPredatorDist = Infinity;
     let nearestPreyDist = Infinity;
@@ -112,6 +124,10 @@ export class Creature {
       if (distSq > sensorLenSq) continue;
 
       const dist = Math.sqrt(distSq);
+      if (dist < this.nearestFoodDist) {
+        this.nearestFoodDist = dist;
+        this.nearestFood = food;
+      }
       const sector = sectorOf(dx, dy);
       if (dist < closestFood[sector]) closestFood[sector] = dist;
     }
@@ -157,6 +173,52 @@ export class Creature {
       this.foodSensors[i] = 1 - closestFood[i] / sensorLen;
       this.predatorSensors[i] = 1 - closestPredator[i] / sensorLen;
       this.preySensors[i] = 1 - closestPrey[i] / sensorLen;
+    }
+
+    this.nearestPredatorDist = nearestPredatorDist;
+  }
+
+  /**
+   * Innate steering layer blended with the neural network output.
+   * Random/untrained brains wander aimlessly; instinct pulls creatures
+   * toward what they can eat and prey away from nearby predators, so
+   * behavior looks purposeful from generation 1. Strength is the
+   * evolvable `instinct` trait, so evolution can tune or override it.
+   */
+  applyInstinct() {
+    const instinct = this.traits.instinct;
+    if (instinct <= 0) return;
+
+    let target = null;
+    let flee = false;
+
+    if (this.isPredator) {
+      // Chase nearest prey; otherwise head for carrion
+      target = this.nearestPrey || this.nearestFood;
+    } else {
+      // Fleeing a close predator overrides food seeking
+      if (this.nearestPredator && this.nearestPredatorDist < this.sensorLength * 0.55) {
+        target = this.nearestPredator;
+        flee = true;
+      } else {
+        target = this.nearestFood;
+      }
+    }
+
+    if (!target) return;
+
+    let desired = Math.atan2(target.y - this.y, target.x - this.x);
+    if (flee) desired += Math.PI;
+
+    let err = desired - this.angle;
+    err -= Math.PI * 2 * Math.floor((err + Math.PI) / (Math.PI * 2)); // normalize to [-PI, PI)
+
+    const maxTurn = 0.15 * instinct;
+    this.angle += Math.max(-maxTurn, Math.min(maxTurn, err));
+
+    // Gentle forward pull when roughly facing the target (or fleeing)
+    if ((flee || Math.abs(err) < Math.PI / 2) && this.speed < this.maxSpeed * 0.6) {
+      this.speed += 0.12 * instinct;
     }
   }
 
@@ -286,11 +348,13 @@ export class Creature {
     this.age++;
     if (this.attackCooldown > 0) this.attackCooldown--;
     if (this.flashTime > 0) this.flashTime--;
+    if (this.reproCooldown > 0) this.reproCooldown--;
 
     // Sense, think, act
     this.sense();
     const outputs = this.think();
     this.act(outputs);
+    this.applyInstinct();
 
     // Store trail
     if (this.age % 3 === 0) {
