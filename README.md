@@ -4,6 +4,8 @@ A web-based evolutionary simulation where creatures evolve neural networks to su
 
 **[🎮 Try the Live Demo](https://life-simulation-two.vercel.app/)**
 
+**v2 in progress** (branch `v2-ecosystem`): prey and predators steered by Braitenberg wiring instead of evolved networks. See [docs/v2-ecosystem.md](docs/v2-ecosystem.md).
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Build Status](https://github.com/s1awek/life-simulation/actions/workflows/ci.yml/badge.svg)](https://github.com/s1awek/life-simulation/actions)
 [![Maintenance](https://img.shields.io/badge/Maintained%3F-yes-green.svg)](https://github.com/s1awek/life-simulation/graphs/commit-activity)

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>A meadow that sees - life simulation v2</title>
+    <meta name="description" content="Prey and predators steered by what their own eyes see, wired to two flippers like Braitenberg's vehicles." />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path d='M88 50 20 82l10-32-10-32z' fill='%23b4472a'/></svg>" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,560;1,9..144,400;1,9..144,560&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/src/v2/style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <p class="kicker">Life simulation · v2 · step 1: movement</p>
+      <h1>A meadow that <em>sees</em></h1>
+      <p class="lede">
+        Each animal has two eyes and two flippers. Everything it does, grazing, fleeing, hunting, hiding,
+        comes from wires between what each eye sees and how hard each flipper pushes. Click an animal to watch its wiring work.
+      </p>
+    </header>
+
+    <main class="layout">
+      <div class="stage">
+        <canvas id="meadow" aria-label="Simulation of a meadow with prey and predators"></canvas>
+        <ul class="legend" aria-label="Legend">
+          <li><span class="glyph glyph-prey"></span>prey</li>
+          <li><span class="glyph glyph-predator"></span>predator</li>
+          <li><span class="glyph glyph-grass"></span>grass (pale where grazed)</li>
+          <li><span class="glyph glyph-bush"></span>bush: hides prey</li>
+          <li><span class="glyph glyph-rock"></span>rock: blocks the view</li>
+          <li><span class="glyph glyph-catch"></span>catch</li>
+        </ul>
+        <section class="note">
+          <h2 class="rubric">What this step leaves out</h2>
+          <p>
+            Nobody is born and nobody starves yet. A caught prey re-enters at a random spot five seconds
+            later, far from predators, so the herd keeps its size. Energy, births and inheritance come in
+            the next steps.
+          </p>
+          <a class="btn btn-link" href="./">Previous version: neural networks and evolution</a>
+        </section>
+      </div>
+
+      <aside class="panel">
+        <section class="controls" aria-label="Controls">
+          <div class="row">
+            <button id="pause" class="btn" type="button" aria-pressed="false">Pause</button>
+            <div class="seg" role="group" aria-label="Speed">
+              <button class="btn seg-btn" type="button" data-speed="1" aria-pressed="true">1x</button>
+              <button class="btn seg-btn" type="button" data-speed="2" aria-pressed="false">2x</button>
+              <button class="btn seg-btn" type="button" data-speed="4" aria-pressed="false">4x</button>
+              <button class="btn seg-btn" type="button" data-speed="8" aria-pressed="false">8x</button>
+            </div>
+          </div>
+          <div class="row">
+            <button id="vision" class="btn" type="button" aria-pressed="false">Predator vision</button>
+            <button id="reset" class="btn" type="button">New meadow</button>
+          </div>
+          <p class="keys">Space pause · 1-4 speed · V vision · N new meadow</p>
+        </section>
+
+        <section class="stats" aria-label="Statistics">
+          <h2 class="rubric">Meadow <span id="seed" class="mono"></span></h2>
+          <dl>
+            <div><dt>Prey</dt><dd id="s-prey"></dd></div>
+            <div><dt>Predators</dt><dd id="s-pred"></dd></div>
+            <div><dt>Hunts</dt><dd id="s-hunts"></dd></div>
+            <div><dt>Caught</dt><dd id="s-caught"></dd></div>
+            <div><dt>Hunt success</dt><dd id="s-success"></dd></div>
+            <div><dt>Grass standing</dt><dd id="s-grass"></dd></div>
+            <div><dt>Meadow time</dt><dd id="s-time"></dd></div>
+            <div><dt>Frame rate</dt><dd id="s-fps"></dd></div>
+          </dl>
+        </section>
+
+        <section class="inspect" aria-label="Selected animal">
+          <h2 class="rubric" id="i-title">Brain</h2>
+          <p id="i-empty" class="hint">Click an animal on the meadow to see what it sees and how its wires drive it.</p>
+          <div id="i-body" hidden>
+            <p id="i-state" class="state"></p>
+            <div id="i-meters" class="meters"></div>
+            <canvas id="wiring" aria-label="Live wiring diagram"></canvas>
+          </div>
+        </section>
+
+      </aside>
+    </main>
+
+    <script type="module" src="/src/v2/main.js"></script>
+  </body>
+</html>
