@@ -156,6 +156,8 @@ function perceivePrey(c, world) {
 
   const underfoot = grass.at(c.x, c.y);
   S.taste[0] = S.taste[1] = underfoot;
+  // Bare ground: no grass underfoot nor within reach of the eyes
+  S.bare[0] = S.bare[1] = 1 - smoothstep(0.05, cfg.bareBelow, Math.max(underfoot, S.grass[0], S.grass[1]));
   S.hide[0] = S.hide[1] = c.inBush ? 1 : 0;
   S.predator[0] = predL;
   S.predator[1] = predR;

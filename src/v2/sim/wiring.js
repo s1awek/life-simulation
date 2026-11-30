@@ -24,9 +24,10 @@ export const PREY_WIRING = [
   { channel: 'alarm', label: 'startled herd', kind: 'same', sign: 1, weight: 0.9, behaviour: 'fear' },
   { channel: 'grass', label: 'grass ahead', kind: 'same', sign: -1, weight: 1.0, mod: 'graze', behaviour: 'love' },
   { channel: 'taste', label: 'grass underfoot', kind: 'both', sign: -1, weight: 0.9, mod: 'graze', behaviour: 'stop' },
+  { channel: 'bare', label: 'bare ground', kind: 'both', sign: 1, weight: 0.7, mod: 'graze', behaviour: 'move on' },
   { channel: 'cover', label: 'bush', kind: 'cross', sign: 1, weight: 1.1, mod: 'fear', behaviour: 'aggression' },
   { channel: 'hide', label: 'inside a bush', kind: 'both', sign: -1, weight: 1.6, mod: 'fear', behaviour: 'stop' },
-  { channel: 'peers', label: 'herd', kind: 'same', sign: -1, weight: 0.3, mod: 'calm', behaviour: 'love' },
+  { channel: 'peers', label: 'herd', kind: 'same', sign: -1, weight: 0.3, mod: 'herd', behaviour: 'love' },
   { channel: 'crowd', label: 'too close', kind: 'same', sign: 1, weight: 1.2, behaviour: 'fear' },
   { channel: 'obstacle', label: 'rock or edge', kind: 'cross', sign: -1, weight: 1.5, tieBreak: 0.2, behaviour: 'explorer' },
 ];

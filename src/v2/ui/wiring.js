@@ -4,6 +4,7 @@ const MOD_LABEL = {
   graze: 'x hunger, calm',
   fear: 'x fear',
   calm: 'x calm',
+  herd: 'x calm, fed',
   drive: 'x hunger',
 };
 

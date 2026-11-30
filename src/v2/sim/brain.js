@@ -18,7 +18,9 @@ export function think(c, world) {
     const fearIn = Math.max(alarm, cfg.contagion * c.peerFear);
     c.nextFear = Math.max(c.fear * cfg.fearDecay, fearIn);
     const fear = c.nextFear;
-    mods = { graze: c.hunger * (1 - fear), fear, calm: 1 - fear };
+    // A starving prey leaves the herd to look for grass on its own
+    const herd = (1 - fear) * (1 - smoothstep(cfg.leaveHerd[0], cfg.leaveHerd[1], c.hunger));
+    mods = { graze: c.hunger * (1 - fear), fear, calm: 1 - fear, herd };
     base = cfg.baseDrive + cfg.fearDrive * fear;
   } else {
     c.drive = c.eating > 0 ? 0 : smoothstep(cfg.huntFrom, cfg.huntFull, c.hunger);

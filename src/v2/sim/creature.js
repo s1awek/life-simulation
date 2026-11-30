@@ -3,13 +3,14 @@ import { WIRING } from './wiring.js';
 import { clamp, normAngle, smoothstep } from './math.js';
 
 const CHANNELS = {
-  prey: ['predator', 'alarm', 'grass', 'taste', 'cover', 'hide', 'peers', 'crowd', 'obstacle'],
+  prey: ['predator', 'alarm', 'grass', 'taste', 'bare', 'cover', 'hide', 'peers', 'crowd', 'obstacle'],
   predator: ['prey', 'rival', 'obstacle'],
 };
 
 export class Creature {
   /**
-   * @param {object} opts - test hooks: hunger, fear, stamina, frozen (never thinks or moves)
+   * @param {object} opts - energy (or hunger = 1 - energy), age, fear, stamina,
+   *   frozen (test hook: never thinks or moves)
    */
   constructor(world, species, x, y, angle, opts = {}) {
     const rng = world.rng;
@@ -22,12 +23,17 @@ export class Creature {
     this.angle = angle;
     this.speed = 0;
     this.alive = true;
+    this.cause = null; // 'caught' | 'starved' | 'old', once dead
     this.frozen = !!opts.frozen;
-    this.age = 0;
+    this.age = opts.age ?? 0;
+    const life = this.cfg.life;
+    this.lifespan = Math.round(life.span * (1 + life.spread * (2 * rng.next() - 1)));
+    this.lastBirth = -Infinity;
+    this.young = 0; // offspring count
 
     this.stamina = opts.stamina ?? 1;
     this.exhausted = false;
-    this.hunger = opts.hunger ?? rng.range(0.2, 0.6);
+    this.energy = opts.energy ?? (opts.hunger != null ? 1 - opts.hunger : rng.range(...this.cfg.energy.start));
     this.fear = opts.fear ?? 0;
     this.nextFear = this.fear;
     this.drive = 0;
@@ -61,6 +67,15 @@ export class Creature {
     this.stuckY = y;
   }
 
+  /** Hunger is the brain's view of the energy reserve. */
+  get hunger() {
+    return 1 - this.energy;
+  }
+
+  get adult() {
+    return this.age >= this.cfg.life.maturity;
+  }
+
   act(world) {
     const cfg = this.cfg;
     this.age++;
@@ -70,13 +85,17 @@ export class Creature {
       this.eating--;
       this.speed = 0;
       this.stamina = Math.min(1, this.stamina + cfg.stamina.recover);
+      this.energy -= cfg.energy.basal;
+      this.lifeEvents(world);
       return;
     }
 
     // Motor command -> target speed. Above 1 the animal sprints and pays in stamina.
     let m = (this.motorL + this.motorR) / 2;
     if (this.exhausted) m = Math.min(m, 1);
-    let v = m <= 1 ? cfg.cruise * m : cfg.cruise + (cfg.sprint - cfg.cruise) * (m - 1);
+    // A starving prey cannot sprint at full speed: predators take the weak
+    const vigour = cfg.weak ? cfg.weak.sprint + (1 - cfg.weak.sprint) * smoothstep(0, cfg.weak.below, this.energy) : 1;
+    let v = m <= 1 ? cfg.cruise * m : cfg.cruise + (cfg.sprint - cfg.cruise) * vigour * (m - 1);
     if (this.species === 'predator' && this.inBush) v *= cfg.bushSlow;
     this.speed += clamp(v - this.speed, -cfg.accel * 2, cfg.accel);
 
@@ -98,17 +117,21 @@ export class Creature {
     this.collide(world);
     this.inBush = world.terrain.inBush(this.x, this.y);
 
-    this.hunger += cfg.hungerRate;
+    const pace = this.speed / cfg.cruise;
+    this.energy -= cfg.energy.basal * (1 + cfg.energy.run * pace * pace);
     if (this.species === 'prey') {
       // Intake is capped by bite rate, not by appetite: on thin grass even a
       // hungry prey cannot keep up, which is what makes it look for better
-      const calmEnough = 1 - this.fear;
+      // Vigilant grazing: a wary prey still eats, a panicked one does not
+      const calmEnough = 1 - cfg.fearGrazeCost * this.fear;
       const slowEnough = this.speed < cfg.cruise ? 1 : 0.25;
       const appetite = smoothstep(cfg.fullAt, cfg.fullAt * 3, this.hunger);
       const want = cfg.biteMax * appetite * calmEnough * slowEnough;
-      if (want > 0) this.hunger -= world.grass.take(this.x, this.y, want);
+      if (want > 0) this.energy += world.grass.take(this.x, this.y, want);
     }
-    this.hunger = clamp(this.hunger, 0, 1);
+    this.energy = Math.min(1, this.energy);
+    this.lifeEvents(world);
+    if (!this.alive) return;
 
     // Last resort, counted in world.stats.stuck: wedged with motors running
     if (this.age % 120 === 0) {
@@ -120,6 +143,34 @@ export class Creature {
       }
       this.stuckX = this.x;
       this.stuckY = this.y;
+    }
+  }
+
+  /** Starvation, old age and births: all decided by the animal's own state. */
+  lifeEvents(world) {
+    if (this.energy <= 0) {
+      this.energy = 0;
+      world.die(this, 'starved');
+      return;
+    }
+    if (this.age >= this.lifespan) {
+      world.die(this, 'old');
+      return;
+    }
+    const b = this.cfg.birth;
+    if (
+      this.adult &&
+      this.energy >= b.at &&
+      this.age - this.lastBirth >= b.every &&
+      (b.calmBelow == null || this.fear < b.calmBelow) &&
+      !this.chasing &&
+      // Territory, known by scent: a predator breeds only with no other adult predator nearby
+      !(b.territory && world.adultNear(this, b.territory))
+    ) {
+      this.energy -= b.cost;
+      this.lastBirth = this.age;
+      this.young++;
+      world.birth(this, b.child);
     }
   }
 

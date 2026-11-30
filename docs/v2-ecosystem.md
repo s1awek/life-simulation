@@ -126,10 +126,57 @@ fleeing until out of sight, contagion per hop, cover seeking, hunting, satiation
 the meadow, herd size constant, prey on fertile ground). Instrument check `[measured]`: removing the
 prey's fear wire, the predator's stamina drain, or narrowing prey vision each makes 3-6 tests fail.
 
+## Step 2: energy and births (in progress, not committed)
+
+State on 13.11.2026: the simulation core works, tuning is not finished, tests and the page are not
+updated yet (the step 1 satiation test reads `PREDATOR.hungerRate` and the re-entry test checks a
+mechanism that is gone, so `npm test` is expected to fail until they are rewritten).
+
+### What changed in the core
+
+- Energy 0..1 replaces hunger (`hunger` is now `1 - energy`). Drain per tick = `basal x (1 + run x pace^2)`,
+  so a sprint costs about three times a walk. Prey turn grass into energy one to one, a predator gets
+  `meal` per catch. Zero energy = death by starvation; every animal also has a lifespan (+-25%).
+- Births in `Creature.lifeEvents()`: adult, energy above `birth.at`, a minimum interval since the last
+  young, prey calm, predator not chasing. The parent pays `birth.cost`, the young starts with `birth.child`
+  next to the parent. No population cap, no refill, no re-entry: the world never looks at totals.
+- Predator territory: a predator does not breed while another adult predator is within
+  `birth.territory` px (a local, scent-like check, `World.adultNear`). This is the only brake on predator
+  numbers besides food.
+- Prey forage better: a hungry prey on bare ground walks on faster (`bare ground` wire, `bareBelow`), and
+  the herd stops pulling a starving prey (`leaveHerd`). A frightened prey still grazes at
+  `1 - fearGrazeCost x fear`. Starving prey sprint slower (`weak`), so predators take the weak.
+- `World` keeps births and deaths by cause, a population history every 60 ticks and the tick of each
+  extinction. `scripts/v2-ecology.mjs <ticks> <seed> [Obj.path=value ...] [--quiet]` runs one meadow
+  headless and ends with a `RESULT` JSON line.
+
+### Tuning measurements (8 seeds x 30 000 ticks each) `[measured]`
+
+| configuration | both species alive | prey range | predator range | main prey death |
+|---|---|---|---|---|
+| predator basal 1/9000, meal 0.6, territory 180 | 2/8 | 0-400 | 0-42 | starvation after a predator boom |
+| predator basal 0.0002, meal 0.5, territory 180 | 7/8 | 44-672 | 1-19 | starvation |
+| same + bare-ground foraging | 8/8 | 75-892 | 2-19 | starvation |
+| basal 0.00015, meal 0.6, territory 300, weak sprint 0.7 (current defaults) | 8/8 | 99-725 | 1-15 | starvation |
+
+- Prey alone overshoot their grass: 140 prey grow past 500, eat the meadow down to 26% and then die of
+  hunger in large numbers (seed 1). Before the foraging change, prey died on bare ground (median grass
+  0.05 where they fell) while grass stood elsewhere; the change halved starvation deaths.
+- Raising `GRASS.biteHalf` to 0.45 (thin grass not worth grazing) starves predators out: 1/8 and 4/8.
+- Hunt success stays 44-62%; predators spend 3-12% of their time below 0.15 energy.
+
+### Open problems
+
+- Prey are held down by grass, not by predators: starvation kills 5-10 times more prey than predators do.
+- Predator numbers drop to 1-3 on some seeds; over 200 000 ticks that risks chance extinction.
+- Prey peaks of 600-900 are too many for a smooth page (headless speed falls to about 200 ticks/s).
+- Candidate fixes `[hypothesis]`: lower grass production so the prey ceiling is around 300-400, a stronger
+  predator numerical response when prey are many, then the 10 seeds x 200 000 ticks criterion.
+
 ## Next steps
 
-1. Step 2: energy, satiation as a food budget, starvation, births from surplus energy (density dependence
-   comes from grass per head and meals per predator, not from global counters), and a headless balance
-   criterion such as "no species extinct in 200 000 ticks for 9 of 10 seeds". A healthy system oscillates.
+1. Finish step 2: tuning against the criterion "both species alive after 200 000 ticks on 9 of 10 seeds",
+   new tests (starvation, births, old age, population bookkeeping), the page (population chart, deaths by
+   cause, extinction notice, energy in the inspector, young drawn smaller).
 2. Step 3: inheritance with mutation of wire strengths.
 3. Step 4: phase plot (prey vs predators) in the page.
